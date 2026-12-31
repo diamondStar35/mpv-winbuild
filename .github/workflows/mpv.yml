@@ -565,7 +565,14 @@ jobs:
         run: |
           executable=$(find mpv-winbuild-cmake -path '*/native-tests/history_reset.exe' -print -quit)
           test -n "$executable"
-          echo "path=$executable" >> "$GITHUB_OUTPUT"
+          source=$(find mpv-winbuild-cmake/src_packages -path '*/player/pcm_cb.c' -print -quit)
+          test -n "$source"
+          source=$(dirname "$(dirname "$source")")
+          output=$(dirname "$executable")
+          mpv-winbuild-cmake/build64-v2/exec x86_64-w64-mingw32-gcc \
+            -std=c11 -Wall -Werror -I"$source/include" -I"$source" \
+            scripts/tests/pcm_adapter.c -o "$output/pcm_adapter.exe"
+          echo "path=$output" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: ${{ steps.history_test.outputs.path != '' }}
         with:
@@ -701,8 +708,8 @@ jobs:
 
   publish_release:
     name: Publish release
-    needs: [build_mpv,params]
-    if: ${{ inputs.release == true }}
+    needs: [build_mpv,params,filter_history_tests]
+    if: ${{ !cancelled() && inputs.release == true && needs.build_mpv.result == 'success' && (needs.filter_history_tests.result == 'success' || needs.filter_history_tests.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -837,10 +844,11 @@ jobs:
           bash prunetags.sh
 
   filter_history_tests:
-    name: Test audio filter history
+    name: Test audio filter history and PCM streams
     needs: build_mpv
     if: ${{ contains(fromJSON('["64bit-v2","all-64bit","all"]'), inputs.build_target) && contains(fromJSON('["gpl-shared","all"]'), inputs.variant) }}
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -867,8 +875,12 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not extract native libraries.' }
           }
           Get-ChildItem native-extracted -Recurse -Filter *.dll | Copy-Item -Destination native-libraries
-          Get-ChildItem native-tests -Recurse -Filter history_reset.exe | Copy-Item -Destination native-libraries
+          Get-ChildItem native-tests -Recurse -Filter *.exe | Copy-Item -Destination native-libraries
+          ./native-libraries/pcm_adapter.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/tests/filter_history.py native-libraries
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/tests/pcm_stream.py native-libraries
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   cache:
