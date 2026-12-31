@@ -31,6 +31,7 @@ def check(root, variant, build_dir=None):
     for name, value in expected.items():
         require(options.get(name) == value, f"mpv {name} must be {value}")
     require("--default-library=shared" in mpv, "libmpv must remain a shared library")
+    require("mpv-dev/include/mpv/pcm_cb.h" in mpv, "PCM callback header is missing from the SDK package")
     require("mpv-package" not in mpv and "mpv-debug" not in mpv, "standalone player packaging remains")
     require(mpv.count("COMMAND ${RENAME}") == 1, "unexpected library package rename commands")
     require("${MPV_PACKAGE_SUFFIX}" in mpv, "missing variant package suffix")

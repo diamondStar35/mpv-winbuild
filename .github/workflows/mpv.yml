@@ -874,6 +874,8 @@ jobs:
             & 7z x $_.FullName '-onative-extracted' -y | Out-Null
             if ($LASTEXITCODE -ne 0) { throw 'Could not extract native libraries.' }
           }
+          $headers = @(Get-ChildItem native-extracted -Recurse -Filter pcm_cb.h)
+          if ($headers.Count -ne 1) { throw 'The SDK archive must include pcm_cb.h.' }
           Get-ChildItem native-extracted -Recurse -Filter *.dll | Copy-Item -Destination native-libraries
           Get-ChildItem native-tests -Recurse -Filter *.exe | Copy-Item -Destination native-libraries
           ./native-libraries/pcm_adapter.exe

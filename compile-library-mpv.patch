@@ -210,7 +210,7 @@ index 628dd05..eb9ae4b 100644
          ${mpv_gl}
          -Dlibcurl=enabled
          -Dc_args='-Wno-error=int-conversion'
-@@ -73,20 +73,13 @@ ExternalProject_Add_Step(mpv strip-binary
+@@ -73,20 +73,14 @@ ExternalProject_Add_Step(mpv strip-binary
  
  ExternalProject_Add_Step(mpv copy-binary
      DEPENDEES strip-binary
@@ -227,6 +227,7 @@ index 628dd05..eb9ae4b 100644
      COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/include/mpv/stream_cb.h    ${CMAKE_CURRENT_BINARY_DIR}/mpv-dev/include/mpv/stream_cb.h
      COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/include/mpv/render.h       ${CMAKE_CURRENT_BINARY_DIR}/mpv-dev/include/mpv/render.h
      COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/include/mpv/render_gl.h    ${CMAKE_CURRENT_BINARY_DIR}/mpv-dev/include/mpv/render_gl.h
++    COMMAND ${CMAKE_COMMAND} -E copy <SOURCE_DIR>/include/mpv/pcm_cb.h       ${CMAKE_CURRENT_BINARY_DIR}/mpv-dev/include/mpv/pcm_cb.h
 -    COMMENT "Copying mpv binaries and manual"
 +    COMMENT "Copying libmpv binaries and headers"
  )
