@@ -1,0 +1,383 @@
+From 20ee5c4830679d74434456e5a3efcc03ae62da05 Mon Sep 17 00:00:00 2001
+From: diamondStar35 <ramymaherali55@gmail.com>
+Date: Fri, 1 Jan 2027 00:41:57 +0200
+Subject: [PATCH] client: add sample-oriented PCM callback streams
+
+Expose a versioned PCM callback API with bounded buffering, frame seeking, unknown-length input, cancellation and independent source lifetimes. Frame streams as virtual WAVE/RF64 inputs without requiring applications to create an audio file or render the complete recording.
+---
+ include/mpv/pcm_cb.h |  80 ++++++++++++++++++
+ meson.build          |   3 +-
+ player/client.c      |  22 +++++
+ player/pcm_cb.c      | 190 +++++++++++++++++++++++++++++++++++++++++++
+ player/pcm_cb.h      |  14 ++++
+ 5 files changed, 308 insertions(+), 1 deletion(-)
+ create mode 100644 include/mpv/pcm_cb.h
+ create mode 100644 player/pcm_cb.c
+ create mode 100644 player/pcm_cb.h
+
+diff --git a/include/mpv/pcm_cb.h b/include/mpv/pcm_cb.h
+new file mode 100644
+index 0000000..417f29e
+--- /dev/null
++++ b/include/mpv/pcm_cb.h
+@@ -0,0 +1,80 @@
++/* ISC license, see client.h. */
++#ifndef MPV_CLIENT_API_PCM_CB_H_
++#define MPV_CLIENT_API_PCM_CB_H_
++
++#include "client.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++/**
++ * Sample-oriented adapter for the read-only stream callback API.
++ *
++ * Register a private URI scheme, then load a URI with the normal loadfile
++ * command. Each open creates a separate PCM source. mpv constructs the WAVE
++ * framing internally and requests interleaved sample frames on demand.
++ * No complete recording or temporary audio file is created by this adapter.
++ *
++ * The stream_cb.h lifetime and threading rules apply. Callbacks must not call
++ * libmpv functions on the same core. cancel_fn can run concurrently with a
++ * blocking read_fn or seek_fn and must interrupt it. close_fn is called once,
++ * after callbacks finish, and owns release of the per-open cookie.
++ *
++ * Seeking uses absolute sample frame positions, excluding any container
++ * header. The application must restore its decoder or synthesizer state.
++ * mpv may open multiple sources and probe or seek independently. Keep each
++ * open's render position and cancellation state separate.
++ */
++typedef enum mpv_pcm_format {
++    MPV_PCM_FORMAT_S16LE = 1,
++    MPV_PCM_FORMAT_FLOAT32LE = 2,
++} mpv_pcm_format;
++
++typedef struct mpv_pcm_cb_info {
++    /** Set by mpv before open_fn. Must remain sizeof(mpv_pcm_cb_info). */
++    uint64_t struct_size;
++    void *cookie;
++    int sample_rate;
++    int channels;
++    mpv_pcm_format format;
++    /** Number of sample frames, or -1 for an unknown-length source. */
++    int64_t num_frames;
++    /**
++     * Write at most frames interleaved frames into buffer. Return the number
++     * produced, zero for final EOF, or a negative error. Short reads are
++     * allowed. A temporarily empty live source must block until data or
++     * cancellation, rather than returning zero.
++     */
++    int64_t (*read_fn)(void *cookie, void *buffer, int64_t frames);
++    /** Optional. Return the resulting absolute frame position or an error. */
++    int64_t (*seek_fn)(void *cookie, int64_t frame);
++    /** Required. Release the source and cookie. */
++    void (*close_fn)(void *cookie);
++    /** Optional. Interrupt a blocking callback without freeing the cookie. */
++    void (*cancel_fn)(void *cookie);
++    /** Reserved for future versions. Leave zero. */
++    uint64_t reserved[8];
++} mpv_pcm_cb_info;
++
++/**
++ * Fill the zero-initialized info, including read_fn and close_fn. A successful
++ * open transfers its cookie to mpv, even if the format is subsequently rejected.
++ * On a negative result the application retains responsibility for its cookie.
++ * Supported formats are little-endian S16 and IEEE float32, with 1..64 channels.
++ * The application is responsible for finite, valid floating-point samples.
++ */
++typedef int (*mpv_pcm_cb_open_fn)(void *user_data, const char *uri,
++                                 mpv_pcm_cb_info *info);
++
++/** Register a sample provider. The scheme remains registered until core teardown. */
++MPV_EXPORT int mpv_pcm_cb_add_ro(mpv_handle *ctx, const char *protocol,
++                                void *user_data, mpv_pcm_cb_open_fn open_fn);
++
++/** Version of this downstream extension. Returns 1. */
++MPV_EXPORT unsigned long mpv_pcm_cb_api_version(void);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/meson.build b/meson.build
+index 656d156..b9d297e 100644
+--- a/meson.build
++++ b/meson.build
+@@ -169,6 +169,7 @@ sources = files(
+     ## Player
+     'player/audio.c',
+     'player/client.c',
++    'player/pcm_cb.c',
+     'player/command.c',
+     'player/configfiles.c',
+     'player/discnav.c',
+@@ -1857,7 +1858,7 @@ if get_option('libmpv')
+ 
+     headers = ['include/mpv/client.h', 'include/mpv/render.h',
+                'include/mpv/render_d3d11.h', 'include/mpv/render_gl.h',
+-               'include/mpv/stream_cb.h']
++               'include/mpv/stream_cb.h', 'include/mpv/pcm_cb.h']
+     install_headers(headers, subdir: 'mpv')
+ 
+     # Allow projects to build with libmpv by cloning into ./subprojects/mpv
+diff --git a/player/client.c b/player/client.c
+index 0632333..bf8767f 100644
+--- a/player/client.c
++++ b/player/client.c
+@@ -46,6 +46,7 @@
+ #include "command.h"
+ #include "core.h"
+ #include "client.h"
++#include "pcm_cb.h"
+ 
+ /*
+  * Locking hierarchy:
+@@ -2247,6 +2248,27 @@ int mpv_stream_cb_add_ro(mpv_handle *ctx, const char *protocol, void *user_data,
+     return r;
+ }
+ 
++int mpv_pcm_cb_add_ro(mpv_handle *ctx, const char *protocol,
++                       void *user_data, mpv_pcm_cb_open_fn open_fn)
++{
++    if (!ctx || !protocol || !protocol[0] || !open_fn)
++        return MPV_ERROR_INVALID_PARAMETER;
++    struct mp_pcm_protocol *pcm = talloc_zero(NULL, struct mp_pcm_protocol);
++    if (!pcm) return MPV_ERROR_NOMEM;
++    pcm->user_data = user_data;
++    pcm->open_fn = open_fn;
++    int result = mpv_stream_cb_add_ro(ctx, protocol, pcm, mp_pcm_open);
++    if (result < 0) {
++        talloc_free(pcm);
++    } else {
++        // Registration lives as long as the core, independently of ctx.
++        mp_mutex_lock(&ctx->clients->lock);
++        talloc_steal(ctx->clients, pcm);
++        mp_mutex_unlock(&ctx->clients->lock);
++    }
++    return result;
++}
++
+ bool mp_streamcb_lookup(struct mpv_global *g, const char *protocol,
+                         void **out_user_data, mpv_stream_cb_open_ro_fn *out_fn)
+ {
+diff --git a/player/pcm_cb.c b/player/pcm_cb.c
+new file mode 100644
+index 0000000..ad9b350
+--- /dev/null
++++ b/player/pcm_cb.c
+@@ -0,0 +1,190 @@
++/* ISC license, see include/mpv/client.h. */
++#include <limits.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "pcm_cb.h"
++
++struct pcm_source {
++    mpv_pcm_cb_info info;
++    unsigned char header[80];
++    unsigned char buffer[16384];
++    int header_size, frame_bytes, buffer_size, buffer_pos, skip;
++    int64_t position, next_frame, size;
++};
++
++static void put16(unsigned char *p, uint16_t value)
++{
++    p[0] = (unsigned char)value;
++    p[1] = (unsigned char)(value >> 8);
++}
++
++static void put32(unsigned char *p, uint32_t value)
++{
++    for (int n = 0; n < 4; n++) p[n] = (unsigned char)(value >> (n * 8));
++}
++
++static void put64(unsigned char *p, uint64_t value)
++{
++    for (int n = 0; n < 8; n++) p[n] = (unsigned char)(value >> (n * 8));
++}
++
++static int make_header(struct pcm_source *s)
++{
++    mpv_pcm_cb_info *i = &s->info;
++    int sample_bytes = i->format == MPV_PCM_FORMAT_S16LE ? 2 :
++                       i->format == MPV_PCM_FORMAT_FLOAT32LE ? 4 : 0;
++    if (i->struct_size != sizeof(*i) || !i->read_fn || !i->close_fn ||
++        !sample_bytes || i->sample_rate <= 0 || i->channels < 1 ||
++        i->channels > 64 || i->num_frames < -1)
++        return MPV_ERROR_INVALID_PARAMETER;
++    for (int n = 0; n < 8; n++)
++        if (i->reserved[n]) return MPV_ERROR_INVALID_PARAMETER;
++    s->frame_bytes = sample_bytes * i->channels;
++    if ((uint64_t)i->sample_rate * s->frame_bytes > UINT32_MAX ||
++        i->num_frames > (INT64_MAX - 80) / s->frame_bytes)
++        return MPV_ERROR_INVALID_PARAMETER;
++
++    unsigned char *h = s->header;
++    int offset;
++    if (i->num_frames < 0) {
++        memcpy(h, "RIFF", 4);
++        put32(h + 4, UINT32_MAX);
++        memcpy(h + 8, "WAVE", 4);
++        offset = 12;
++        s->header_size = 44;
++        s->size = -1;
++    } else {
++        uint64_t bytes = (uint64_t)i->num_frames * s->frame_bytes;
++        memcpy(h, "RF64", 4);
++        put32(h + 4, UINT32_MAX);
++        memcpy(h + 8, "WAVEds64", 8);
++        put32(h + 16, 28);
++        put64(h + 20, bytes + 72);
++        put64(h + 28, bytes);
++        put64(h + 36, i->num_frames);
++        put32(h + 44, 0);
++        offset = 48;
++        s->header_size = 80;
++        s->size = 80 + (int64_t)bytes;
++    }
++    memcpy(h + offset, "fmt ", 4);
++    put32(h + offset + 4, 16);
++    put16(h + offset + 8, i->format == MPV_PCM_FORMAT_S16LE ? 1 : 3);
++    put16(h + offset + 10, (uint16_t)i->channels);
++    put32(h + offset + 12, i->sample_rate);
++    put32(h + offset + 16, i->sample_rate * (uint32_t)s->frame_bytes);
++    put16(h + offset + 20, (uint16_t)s->frame_bytes);
++    put16(h + offset + 22, (uint16_t)(sample_bytes * 8));
++    memcpy(h + offset + 24, "data", 4);
++    put32(h + offset + 28, UINT32_MAX);
++    return 0;
++}
++
++static int64_t pcm_read(void *cookie, char *buffer, uint64_t count)
++{
++    struct pcm_source *s = cookie;
++    uint64_t written = 0;
++    if (count > INT64_MAX) count = INT64_MAX;
++    while (written < count) {
++        if (s->position < s->header_size) {
++            uint64_t available = s->header_size - s->position;
++            uint64_t n = count - written < available ? count - written : available;
++            memcpy(buffer + written, s->header + s->position, (size_t)n);
++            s->position += n;
++            written += n;
++            continue;
++        }
++        if (s->buffer_pos == s->buffer_size) {
++            int64_t frames = sizeof(s->buffer) / s->frame_bytes;
++            if (s->info.num_frames >= 0) {
++                int64_t left = s->info.num_frames - s->next_frame;
++                if (left <= 0) break;
++                if (frames > left) frames = left;
++            }
++            int64_t n = s->info.read_fn(s->info.cookie, s->buffer, frames);
++            if (n <= 0 || n > frames)
++                return written ? (int64_t)written : n == 0 ? 0 : -1;
++            s->next_frame += n;
++            s->buffer_size = (int)(n * s->frame_bytes);
++            s->buffer_pos = s->skip;
++            s->skip = 0;
++        }
++        uint64_t available = s->buffer_size - s->buffer_pos;
++        uint64_t n = count - written < available ? count - written : available;
++        memcpy(buffer + written, s->buffer + s->buffer_pos, (size_t)n);
++        written += n;
++        s->buffer_pos += (int)n;
++        s->position += n;
++    }
++    return written;
++}
++
++static int64_t pcm_seek(void *cookie, int64_t position)
++{
++    struct pcm_source *s = cookie;
++    if (position < 0 || (s->size >= 0 && position > s->size))
++        return MPV_ERROR_GENERIC;
++    int64_t data = position > s->header_size ? position - s->header_size : 0;
++    int64_t frame = data / s->frame_bytes;
++    int64_t result = s->info.seek_fn(s->info.cookie, frame);
++    if (result < 0 || result != frame) return MPV_ERROR_GENERIC;
++    s->position = position;
++    s->next_frame = frame;
++    s->buffer_size = s->buffer_pos = 0;
++    s->skip = data % s->frame_bytes;
++    return position;
++}
++
++static int64_t pcm_size(void *cookie)
++{
++    return ((struct pcm_source *)cookie)->size;
++}
++
++static void pcm_close(void *cookie)
++{
++    struct pcm_source *s = cookie;
++    s->info.close_fn(s->info.cookie);
++    free(s);
++}
++
++static void pcm_cancel(void *cookie)
++{
++    struct pcm_source *s = cookie;
++    s->info.cancel_fn(s->info.cookie);
++}
++
++int mp_pcm_open(void *user_data, char *uri, mpv_stream_cb_info *info)
++{
++    struct mp_pcm_protocol *protocol = user_data;
++    struct pcm_source *s = calloc(1, sizeof(*s));
++    if (!s) return MPV_ERROR_NOMEM;
++    s->info.struct_size = sizeof(s->info);
++    s->info.num_frames = -1;
++    int result = protocol->open_fn(protocol->user_data, uri, &s->info);
++    if (result < 0) {
++        free(s);
++        return result;
++    }
++    result = make_header(s);
++    if (result < 0) {
++        if (s->info.close_fn) s->info.close_fn(s->info.cookie);
++        free(s);
++        return result;
++    }
++    *info = (mpv_stream_cb_info){
++        .cookie = s,
++        .read_fn = pcm_read,
++        .seek_fn = s->info.seek_fn ? pcm_seek : NULL,
++        .size_fn = s->size >= 0 ? pcm_size : NULL,
++        .close_fn = pcm_close,
++        .cancel_fn = s->info.cancel_fn ? pcm_cancel : NULL,
++    };
++    return 0;
++}
++
++unsigned long mpv_pcm_cb_api_version(void)
++{
++    return 1;
++}
+diff --git a/player/pcm_cb.h b/player/pcm_cb.h
+new file mode 100644
+index 0000000..4b7df17
+--- /dev/null
++++ b/player/pcm_cb.h
+@@ -0,0 +1,14 @@
++#ifndef MPV_PLAYER_PCM_CB_H
++#define MPV_PLAYER_PCM_CB_H
++
++#include "mpv/pcm_cb.h"
++#include "mpv/stream_cb.h"
++
++struct mp_pcm_protocol {
++    void *user_data;
++    mpv_pcm_cb_open_fn open_fn;
++};
++
++int mp_pcm_open(void *user_data, char *uri, mpv_stream_cb_info *info);
++
++#endif
+-- 
+2.56.1.windows.2
+

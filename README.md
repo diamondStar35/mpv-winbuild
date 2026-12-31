@@ -85,6 +85,45 @@ Clients adopting script-free binaries should treat `osc=false` and
 `MPV_ERROR_OPTION_NOT_FOUND` for explicitly optional settings; keep other errors
 strict. Candidate artifacts need subsequent playback, export and disc testing.
 
+## Application-generated PCM
+
+The downstream libmpv extension in `include/mpv/pcm_cb.h` lets an application
+register a URI scheme and supply interleaved sample frames on demand. Check
+`mpv_pcm_cb_api_version()` for version 1, then register an
+`mpv_pcm_cb_open_fn` with `mpv_pcm_cb_add_ro()`. Open the resulting URI through
+the regular `loadfile` command.
+
+Each open returns its own cookie, sample rate, channel count, S16LE or
+float32LE format, and callbacks for reading, optional frame-based seeking,
+cancellation and closing. A finite source supplies its total frame count.
+Use `num_frames = -1` for an unknown-length source. Reserved fields remain zero.
+
+The adapter creates WAVE/RF64 framing internally and uses a bounded 16 KiB
+sample buffer. It does not render or save an entire recording. Existing playback
+commands and audio effects operate on the generated stream. A temporarily empty
+producer must block until data arrives or cancellation is requested. Returning
+zero means final EOF.
+
+The synthesizer or decoder owns its state. Its seek callback must restore that
+state at the requested absolute frame. Its cancellation callback must interrupt
+blocked reads and seeks. Callbacks follow the existing stream API rules and
+cannot call libmpv functions on the same core. Sources remain alive until their
+close callback runs, including when multiple decoders open the same URI.
+
+This provides the native input path for applications that synthesize MIDI
+through a SoundFont renderer. MIDI parsing and SF2 synthesis remain application
+responsibilities. This repository does not bundle a SoundFont or MIDI renderer.
+
+Pull-based output also waits for the final real samples to reach their scheduled
+device playback time before reporting EOF. Silence used to fill a partial
+device buffer is excluded from that deadline. Explicit stop and seek continue
+to reset the output immediately.
+
+The GPL shared x86-64-v2 workflow runs the PCM adapter unit executable and
+headless library integration checks for both formats, seeking, unknown-length
+streams and cancellation. Release publication waits for these checks and the
+existing audio history tests.
+
 ## SOFA spatialization
 
 Every build variant applies `ffmpeg-patches/` to FFmpeg before configuration.
