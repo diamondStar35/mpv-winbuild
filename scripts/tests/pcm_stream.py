@@ -30,8 +30,8 @@ OPEN = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_char_p, c.POINTER(Info))
 
 
 class Source:
-    def __init__(self, *, floating=False, unknown=False, blocking=False):
-        self.frames = 48000 * 2
+    def __init__(self, *, floating=False, unknown=False, blocking=False, frames=48000 * 2):
+        self.frames = frames
         self.floating = floating
         self.unknown = unknown
         self.blocking = blocking
@@ -101,16 +101,16 @@ class PcmTests(unittest.TestCase):
     def test_known_length_formats_and_frame_seeking(self):
         for floating in (False, True):
             with self.subTest(floating=floating):
-                source = Source(floating=floating)
+                source = Source(floating=floating, frames=48000 * 60)
                 with Player(LIBRARY, "") as player:
                     self.register(player, source)
                     player.command("set", "pause", "yes")
                     player.command("loadfile", "pcm-test://generated")
                     player.restart()
-                    self.assertAlmostEqual(float(player.get_property("duration")), 2, places=3)
-                    player.command("seek", "1.25", "absolute+exact")
+                    self.assertAlmostEqual(float(player.get_property("duration")), 60, places=3)
+                    player.command("seek", "47.25", "absolute+exact")
                     player.restart()
-                    self.assertAlmostEqual(float(player.get_property("time-pos")), 1.25, places=2)
+                    self.assertAlmostEqual(float(player.get_property("time-pos")), 47.25, places=2)
                     self.assertTrue(any(frame > 0 for frame in source.seeks))
                 self.assertGreater(source.opened, 0)
                 self.assertEqual(source.opened, source.closed)

@@ -104,6 +104,9 @@ commands and audio effects operate on the generated stream. A temporarily empty
 producer must block until data arrives or cancellation is requested. Returning
 zero means final EOF.
 
+mpv also uses its ordinary stream, demuxer, decoder and output buffers. Applications
+can configure those through the existing cache and read-ahead options.
+
 The synthesizer or decoder owns its state. Its seek callback must restore that
 state at the requested absolute frame. Its cancellation callback must interrupt
 blocked reads and seeks. Callbacks follow the existing stream API rules and
