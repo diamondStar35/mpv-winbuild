@@ -1,0 +1,40 @@
+From 8817a10aae522aee8d40cdf279c4dd8b4e6379b2 Mon Sep 17 00:00:00 2001
+From: diamondStar35 <ramymaherali55@gmail.com>
+Date: Fri, 1 Jan 2027 00:41:57 +0200
+Subject: [PATCH] audio: drain queued pull output before reporting EOF
+
+A short final read only exhausts the producer. Keep the output playing until the device deadline of the final real sample, and exclude silence padding from that deadline. This prevents WASAPI reset from discarding short clips and track tails.
+---
+ audio/out/buffer.c | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/audio/out/buffer.c b/audio/out/buffer.c
+index 09814ae..89d3e13 100644
+--- a/audio/out/buffer.c
++++ b/audio/out/buffer.c
+@@ -399,10 +399,18 @@ static int ao_read_data_locked(struct ao *ao, void **data, int samples,
+         (int64_t)(samples * 1e9 / ao->samplerate);
+     int pos = read_buffer(ao, data, samples, eof, pad_silence, start_time_ns, true);
+ 
+-    if (pos > 0)
+-        p->end_time_ns = out_time_ns;
+-
+-    if (pos < samples && p->playing && !p->paused) {
++    if (pos > 0) {
++        // out_time_ns includes the silence padding at EOF. Only real samples
++        // contribute to the drain deadline.
++        p->end_time_ns = out_time_ns -
++            (int64_t)((samples - pos) * 1e9 / ao->samplerate);
++    }
++
++    // Pull outputs such as WASAPI have already queued these samples to the
++    // device. An empty producer is not proof that the device has played them.
++    // Pull callbacks keep running and wake the core once the deadline passes.
++    if (pos < samples && p->playing && !p->paused &&
++        mp_time_ns() >= p->end_time_ns) {
+         p->playing = false;
+         ao->wakeup_cb(ao->wakeup_ctx);
+         // For ao_drain().
+-- 
+2.56.1.windows.2
+
