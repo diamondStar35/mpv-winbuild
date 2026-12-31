@@ -39,6 +39,12 @@ A new fork has no compiler or build caches. To bootstrap them, manually run the
 Build caches include compiler, CPU, variant and recipe revision so profiles do
 not reuse incompatible installed dependencies. Required patch failures stop the build.
 
+Release tags include the date, upstream mpv revision and this build repository's
+revision. Add any release used by an application's pinned component manifest to
+`release-pins.txt`. These tags survive automatic release pruning and cannot be
+replaced by a repeated release build. Keep the pin while supported application
+versions still download that release.
+
 ## Approved feature reductions
 
 The four variants share one lean configuration. GPL specialization adds disc

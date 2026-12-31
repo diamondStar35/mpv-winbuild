@@ -14,6 +14,15 @@ KEEP_DAILY=30
 DAILY_TAGS=()
 KEEP_TAGS=()
 
+# Application checkouts depend on exact archive hashes from these releases.
+PIN_FILE="$(dirname "${BASH_SOURCE[0]}")/release-pins.txt"
+if [[ -f "$PIN_FILE" ]]; then
+    while IFS= read -r TAG || [[ -n "$TAG" ]]; do
+        [[ -z "$TAG" || "$TAG" == \#* ]] && continue
+        KEEP_TAGS+=( "$TAG" )
+    done < "$PIN_FILE"
+fi
+
 CUR_MONTH="-1"
 CUR_DAY="-1"
 
@@ -33,12 +42,18 @@ for TAG in ${TAGS[@]}; do
     fi
 done
 
-for TAG in ${KEEP_TAGS[@]}; do
-    echo "Keep ${TAG}"
-    TAGS=( "${TAGS[@]/$TAG}" )
-done
-
-for TAG in ${TAGS[@]}; do
+for TAG in "${TAGS[@]}"; do
+    KEEP=false
+    for KEEP_TAG in "${KEEP_TAGS[@]}"; do
+        if [[ "$TAG" == "$KEEP_TAG" ]]; then
+            KEEP=true
+            break
+        fi
+    done
+    if $KEEP; then
+        echo "Keep ${TAG}"
+        continue
+    fi
     echo "Deleting ${TAG}"
     gh release delete "${TAG}" || true
     git tag -d "${TAG}"

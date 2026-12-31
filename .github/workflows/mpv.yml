@@ -741,7 +741,7 @@ jobs:
         run: |
           echo "long_time=$(date "+%Y-%m-%d %H:%M")" >> $GITHUB_ENV
           echo "short_time=$(date "+%Y-%m-%d")" >> $GITHUB_ENV
-          echo "tag_name=$(date "+%Y-%m-%d")-$(head -c 10 <<< "${{needs.params.outputs.sha}}")"  >> $GITHUB_ENV
+          echo "tag_name=$(date "+%Y-%m-%d")-$(head -c 10 <<< "${{needs.params.outputs.sha}}")-$(head -c 10 <<< "${{ github.sha }}")" >> $GITHUB_ENV
 
       - name: Commit version & remove existing tag
         env:
@@ -749,6 +749,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          if [[ -f release-pins.txt ]] && grep -Fxq -- "$tag_name" release-pins.txt; then
+            echo "Release $tag_name is pinned by an application and cannot be replaced."
+            exit 1
+          fi
           git fetch --tags
           git checkout version || git checkout -b version origin/version || ( git checkout --orphan version && git rm -rf . )
           echo -e "${tag_name}" > version
@@ -841,6 +845,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git checkout main
+          python scripts/tests/release_pins.py
           bash prunetags.sh
 
   filter_history_tests:
