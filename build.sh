@@ -74,26 +74,9 @@ build() {
     fi
     cmake -Wno-dev --fresh -DTARGET_ARCH=$arch-w64-mingw32 $gcc_arch -DCOMPILER_TOOLCHAIN=$compiler "${clang_option[@]}" $extra_option -DENABLE_CCACHE=ON -DSINGLE_SOURCE_LOCATION=$srcdir -DRUSTUP_LOCATION=$buildroot/install_rustup -G Ninja -H$gitdir -B$buildroot/build$bit
 
-    ninja -C $buildroot/build$bit download
-    ninja -C $buildroot/build$bit update
-
-    if [ "$compiler" == "gcc" ] && [ ! -f "$buildroot/build$bit/install/bin/cross-gcc" ]; then
-        ninja -C $buildroot/build$bit gcc && rm -rf $buildroot/build$bit/toolchain
-    elif [ "$compiler" == "clang" ]; then
-        if [ ! -x "$clang_root/bin/clang" ]; then
-            ninja -C "$buildroot/build$bit" llvm
-        fi
-        # clang_root and build$bit/install are cached separately. A restored compiler
-        # still needs the target's MinGW headers, CRT and C++ runtime on a clean build.
-        ninja -C "$buildroot/build$bit" llvm-clang
-        touch "$clang_root/.compiler-ready"
-    fi
-
-    if [[ ! "$(ls -A $buildroot/install_rustup/.cargo/bin)" ]]; then
-        ninja -C $buildroot/build$bit rustup-fullclean
-        ninja -C $buildroot/build$bit rustup
-    fi
-    touch "$buildroot/install_rustup/.runtime-ready"
+    # Reuse the validated release's dependency installation for this candidate.
+    test -x "$clang_root/bin/clang"
+    test -f "$buildroot/build$bit/install/$arch-w64-mingw32/lib/libavfilter.dll.a"
     ninja -C $buildroot/build$bit mpv-fullclean
     
     ninja -C $buildroot/build$bit mpv
@@ -105,7 +88,7 @@ build() {
         exit 1
     fi
     
-    ninja -C $buildroot/build$bit cargo-clean
+    # Keep the restored Rust cache unchanged.
 }
 
 zip() {

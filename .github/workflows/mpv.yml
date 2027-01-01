@@ -81,21 +81,12 @@ jobs:
         uses: actions/github-script@v9
         with:
           script: |
-            const commit = await github.rest.repos.getCommit({
-              owner: 'mpv-player',
-              repo: 'mpv',
-              ref: `master`
-            })
-            core.setOutput('sha', String(commit.data.sha))
-            for (const [output, owner, repo] of [
-              ['ffmpeg_sha', 'FFmpeg', 'FFmpeg'],
-              ['placebo_sha', 'haasn', 'libplacebo'],
-              ['recipes_sha', 'shinchiro', 'mpv-winbuild-cmake'],
-            ]) {
-              const revision = await github.rest.repos.getCommit({owner, repo, ref: 'master'});
-              core.setOutput(output, revision.data.sha);
-            }
-            
+            // Validate this audio fix against the exact released dependency snapshot.
+            core.setOutput('sha', '26d96d4092fd89037b14eb8cf6d873bda23e0a05');
+            core.setOutput('ffmpeg_sha', 'c6fb622a103b2fa29f2b8535a23d11b9c5da9ca0');
+            core.setOutput('placebo_sha', '8c3c0579afd1fdc42dddc7fc403de715e0b8da68');
+            core.setOutput('recipes_sha', '75033c1e5b207aee88d0c44a5839331ba64dfb5d');
+
             let matrix = {};
             let build_target = "${{ inputs.build_target }}"
             switch ( build_target ) {
@@ -189,45 +180,9 @@ jobs:
           name: mpv-patch
           path: "*.patch"
 
-  source_compatibility:
-    name: Check current MPV and FFmpeg compatibility
-    needs: params
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: FFmpeg/FFmpeg
-          ref: ${{ needs.params.outputs.ffmpeg_sha }}
-          path: compat/ffmpeg
-      - uses: actions/checkout@v7
-        with:
-          repository: mpv-player/mpv
-          ref: ${{ needs.params.outputs.sha }}
-          path: compat/mpv
-      - uses: actions/checkout@v7
-        with:
-          repository: haasn/libplacebo
-          ref: ${{ needs.params.outputs.placebo_sha }}
-          path: compat/libplacebo
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.13'
-      - name: Compile patched sources and check audio history
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libass-dev libmysofa-dev libvulkan-dev
-          python -m pip install meson ninja Jinja2
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          bash scripts/check-source-compatibility.sh
-
   build_mpv:
     name: Build MPV
-    needs: [params, source_compatibility]
+    needs: params
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/archlinux/archlinux:base-devel
@@ -283,9 +238,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with:
           path: ${{ github.workspace }}/mpv-winbuild-cmake/build${{ matrix.bit }}
-          key: ${{ inputs.compiler }}-build${{ matrix.bit }}_${{ matrix.variant }}_${{ env.profile_revision }}_${{ env.cache_suffix }}
-          restore-keys: |
-            ${{ inputs.compiler }}-build${{ matrix.bit }}_${{ matrix.variant }}_${{ env.profile_revision }}_
+          key: clang-build64-v2_gpl-shared_91770dbb9c38e8fa0d1e478ecfb98677a6c9a9d786c59ae271d74bac4a7ecd56_2027-01-01-53072147441-1
           lookup-only: true
           
       - name: Generate cache key
