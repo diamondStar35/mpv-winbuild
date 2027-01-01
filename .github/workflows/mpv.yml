@@ -261,8 +261,8 @@ jobs:
           echo "sha=${{ needs.params.outputs.sha }}" >> $GITHUB_ENV
           echo "short_time=$(date "+%Y-%m-%d")" >> $GITHUB_ENV
           echo "cache_suffix=$(date "+%Y-%m-%d")-${{ github.run_id }}-${{ github.run_attempt }}" >> $GITHUB_ENV
-          # A changed recipe must never restore an installed dependency tree from another profile revision.
-          echo "profile_revision=${{ hashFiles('*.patch', 'patch/*.patch', 'mpv-patches/*.patch', 'ffmpeg-patches/*.patch', 'build.sh', 'scripts/check-profile.py', '.github/workflows/mpv.yml') }}" >> $GITHUB_ENV
+          # Installed libraries must match both the recipe and checked source revisions.
+          echo "profile_revision=${{ hashFiles('*.patch', 'patch/*.patch', 'mpv-patches/*.patch', 'ffmpeg-patches/*.patch', 'build.sh', 'scripts/check-profile.py', '.github/workflows/mpv.yml') }}-${{ needs.params.outputs.sha }}-${{ needs.params.outputs.ffmpeg_sha }}-${{ needs.params.outputs.placebo_sha }}-${{ needs.params.outputs.recipes_sha }}" >> $GITHUB_ENV
           sed -i '/ccache_conf.in/d'  mpv-winbuild-cmake/CMakeLists.txt
           sed -i '/ccache/d' mpv-winbuild-cmake/exec.in
 
