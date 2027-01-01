@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: diamondStar35 <ramymaherali55@gmail.com>
+Date: Fri, 1 Jan 2027 02:45:00 +0200
+Subject: [PATCH] libdvdnav: stop applying the upstreamed bitfield ABI fix
+
+Current libdvdnav already omits -mno-ms-bitfields. Applying the old patch again
+fails because its removed line is no longer present in upstream meson.build.
+---
+ packages/libdvdnav.cmake | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/packages/libdvdnav.cmake b/packages/libdvdnav.cmake
+--- a/packages/libdvdnav.cmake
++++ b/packages/libdvdnav.cmake
+@@ -4,7 +4,6 @@ ExternalProject_Add(libdvdnav
+     SOURCE_DIR ${SOURCE_LOCATION}
+     GIT_CLONE_FLAGS "--filter=tree:0"
+     UPDATE_COMMAND ""
+-    PATCH_COMMAND ${EXEC} git am --3way ${CMAKE_CURRENT_SOURCE_DIR}/libdvdnav-*.patch
+     CONFIGURE_COMMAND ${EXEC} CONF=1 meson setup <BINARY_DIR> <SOURCE_DIR>
+         --prefix=${MINGW_INSTALL_PREFIX}
+         --libdir=${MINGW_INSTALL_PREFIX}/lib
