@@ -116,6 +116,28 @@ class PcmTests(unittest.TestCase):
                 self.assertEqual(source.opened, source.closed)
                 self.assertFalse(source.states)
 
+    def test_short_gapless_source_waits_for_unpause(self):
+        for gapless in ("weak", "yes"):
+            for frames in (960, 4800):
+                with self.subTest(gapless=gapless, frames=frames):
+                    source = Source(frames=frames)
+                    with Player(LIBRARY, "") as player:
+                        self.register(player, source)
+                        player.command("set", "gapless-audio", gapless)
+                        player.command("set", "pause", "yes")
+                        player.command("loadfile", "pcm-test://short-paused")
+                        player.restart()
+                        self.assertNotEqual(player.get_property("eof-reached"), "yes")
+                        player.command("set", "pause", "no")
+                        deadline = time.monotonic() + 5
+                        while time.monotonic() < deadline:
+                            player.event()
+                            if player.get_property("eof-reached") == "yes":
+                                break
+                        else:
+                            self.fail("Short PCM did not finish after unpausing")
+                    self.assertEqual(source.opened, source.closed)
+
     def test_unknown_length_source_finishes_without_a_disk_recording(self):
         source = Source(unknown=True)
         with Player(LIBRARY, "") as player:
