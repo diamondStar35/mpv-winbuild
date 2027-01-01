@@ -1,0 +1,132 @@
+From 0daf42df5e1db6e853b946efaf1e8d842bf10c8d Mon Sep 17 00:00:00 2001
+From: diamondStar35 <ramymaherali55@gmail.com>
+Date: Fri, 1 Jan 2027 13:29:42 +0200
+Subject: [PATCH] audio: track WASAPI presentation time and retain paused short
+ files
+
+---
+ audio/out/ao_wasapi.c | 19 ++++++++++++++++---
+ audio/out/ao_wasapi.h |  1 +
+ audio/out/buffer.c    | 13 +++++++++++++
+ audio/out/internal.h  |  3 +++
+ player/audio.c        |  3 ++-
+ 5 files changed, 35 insertions(+), 4 deletions(-)
+
+diff --git a/audio/out/ao_wasapi.c b/audio/out/ao_wasapi.c
+index 27138a6927d2b417c81b2aa0eccc0a6cffbad440..5ea53259ee53b9aa58151f961032a41d1071034e 100644
+--- a/audio/out/ao_wasapi.c
++++ b/audio/out/ao_wasapi.c
+@@ -120,6 +120,16 @@ static bool thread_feed(struct ao *ao)
+     double delay_ns;
+     hr = get_device_delay(state, &delay_ns);
+     EXIT_ON_ERROR(hr);
++    int64_t now = mp_time_ns();
++    UINT64 submitted = atomic_load(&state->sample_count);
++    if (state->last_real_sample) {
++        // The first buffer is filled before IAudioClient_Start. Its original
++        // wall-clock deadline is therefore only an estimate. Refresh it from
++        // the actual device position, even when subsequent reads return EOF.
++        double padding_ns = (submitted - state->last_real_sample) * 1e9 /
++                            state->format.Format.nSamplesPerSec;
++        ao_update_end_time(ao, now + (int64_t)llrint(delay_ns - padding_ns));
++    }
+     // add the buffer delay
+     delay_ns += frame_count * 1e9 / state->format.Format.nSamplesPerSec;
+ 
+@@ -130,9 +140,9 @@ static bool thread_feed(struct ao *ao)
+ 
+     BYTE *data[1] = {pData};
+ 
+-    ao_read_data_converted(ao, &state->convert_format,
+-                           (void **)data, frame_count,
+-                           mp_time_ns() + (int64_t)llrint(delay_ns));
++    int real_frames = ao_read_data_converted(ao, &state->convert_format,
++                                             (void **)data, frame_count,
++                                             now + (int64_t)llrint(delay_ns));
+ 
+     // note, we can't use ao_read_data return value here since we already
+     // committed to frame_count above in the GetBuffer call
+@@ -140,6 +150,8 @@ static bool thread_feed(struct ao *ao)
+                                           frame_count, 0);
+     EXIT_ON_ERROR(hr);
+ 
++    if (real_frames > 0)
++        state->last_real_sample = submitted + real_frames;
+     atomic_fetch_add(&state->sample_count, frame_count);
+ 
+     return refill;
+@@ -182,6 +194,7 @@ static void thread_reset(struct ao *ao)
+         MP_ERR(state, "IAudioClient_Reset returned: %s\n", mp_HRESULT_to_str(hr));
+ 
+     atomic_store(&state->sample_count, 0);
++    state->last_real_sample = 0;
+ }
+ 
+ static void thread_resume(struct ao *ao)
+diff --git a/audio/out/ao_wasapi.h b/audio/out/ao_wasapi.h
+index 79392eb767637ddddbce9521b0d0044922f3e38a..0ac2898198e8b0068bb250ba58d1450733a36382 100644
+--- a/audio/out/ao_wasapi.h
++++ b/audio/out/ao_wasapi.h
+@@ -80,6 +80,7 @@ typedef struct wasapi_state {
+     // WASAPI internal clock information, for estimating delay
+     IAudioClock *pAudioClock;
+     atomic_ullong sample_count;  // samples per channel written by GetBuffer
++    UINT64 last_real_sample;     // end of real PCM, excluding silence padding
+     UINT64 clock_frequency;      // scale for position returned by GetPosition
+     LARGE_INTEGER qpc_frequency; // frequency of Windows' high resolution timer
+ 
+diff --git a/audio/out/buffer.c b/audio/out/buffer.c
+index 89d3e13b1d4578313831aa5734c3b03a83dcef2c..4a4b34edfe5dc65bfde26251220567c0668ec9f1 100644
+--- a/audio/out/buffer.c
++++ b/audio/out/buffer.c
+@@ -389,6 +389,19 @@ void ao_crossfade_clear_input(struct ao *ao)
+     mp_mutex_unlock(&p->lock);
+ }
+ 
++void ao_update_end_time(struct ao *ao, int64_t end_time_ns)
++{
++    struct buffer_state *p = ao->buffer_state;
++    mp_mutex_lock(&p->lock);
++    if (p->playing && !p->paused) {
++        p->end_time_ns = end_time_ns;
++        // A device clock can start after its initial buffer was submitted.
++        // Let ao_drain() recompute its wait from the corrected deadline.
++        mp_cond_broadcast(&p->wakeup);
++    }
++    mp_mutex_unlock(&p->lock);
++}
++
+ static int ao_read_data_locked(struct ao *ao, void **data, int samples,
+                                int64_t out_time_ns, bool *eof, bool pad_silence)
+ {
+diff --git a/audio/out/internal.h b/audio/out/internal.h
+index a191a876e82e85a873d19de0cb7c1e9eb9a80541..aa249acf19648589e7cc0ccd17d1abce3b5ca96a 100644
+--- a/audio/out/internal.h
++++ b/audio/out/internal.h
+@@ -216,6 +216,9 @@ struct ao_driver {
+ 
+ // These functions can be called by AOs.
+ 
++// Refresh the last real sample's presentation time from a pull driver's clock.
++void ao_update_end_time(struct ao *ao, int64_t end_time_ns);
++
+ int ao_read_data(struct ao *ao, void **data, int samples, int64_t out_time_ns, bool *eof, bool pad_silence, bool blocking);
+ 
+ bool ao_chmap_sel_adjust(struct ao *ao, const struct mp_chmap_sel *s,
+diff --git a/player/audio.c b/player/audio.c
+index 35537f9a1c8d67e6864ed47fbbacf52dbcd9d39f..4e82cbe32bfa804b47380c3e01c4dcd6c4203003 100644
+--- a/player/audio.c
++++ b/player/audio.c
+@@ -1393,7 +1393,8 @@ void fill_audio_out_buffers(struct MPContext *mpctx)
+         // Wait until the AO has played all queued data. In the gapless case,
+         // we trigger EOF immediately, and let it play asynchronously.
+         if (!ao_c->ao || (!ao_is_playing(ao_c->ao) ||
+-            (opts->gapless_audio && !automatic_crossfade_enabled(mpctx))))
++            (opts->gapless_audio && !mpctx->paused &&
++             !automatic_crossfade_enabled(mpctx))))
+         {
+             MP_VERBOSE(mpctx, "audio EOF reached\n");
+             mpctx->audio_status = STATUS_EOF;
+-- 
+2.56.1.windows.2
+
