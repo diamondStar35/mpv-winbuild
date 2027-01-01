@@ -38,5 +38,5 @@ python -c "import base64,gzip,pathlib; pathlib.Path('compat/hrtf.sofa').write_by
 "$prefix/native-tests/history_reset" compat/hrtf.sofa
 
 meson setup compat/mpv-build compat/mpv --prefix="$prefix" --libdir=lib \
-    --auto-features=disabled --buildtype=release -Dcplayer=false -Dlibmpv=true
+    --auto-features=disabled --buildtype=release -Dcplayer=false -Dlibmpv=true -Dgl=disabled
 meson compile -C compat/mpv-build
