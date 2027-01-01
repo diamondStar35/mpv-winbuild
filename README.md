@@ -39,6 +39,12 @@ A new fork has no compiler or build caches. To bootstrap them, manually run the
 Build caches include compiler, CPU, variant and recipe revision so profiles do
 not reuse incompatible installed dependencies. Required patch failures stop the build.
 
+Each run resolves current MPV, FFmpeg, libplacebo and recipe revisions once.
+Before the Windows build, a Linux compatibility job applies all required MPV
+and FFmpeg patches, compiles both libraries and checks the audio-history API.
+The Windows build uses those same source revisions with its full feature set.
+Completed compiler and Rust downloads remain cached if a later package fails.
+
 Release tags include the date, upstream mpv revision and this build repository's
 revision. Add any release used by an application's pinned component manifest to
 `release-pins.txt`. These tags survive automatic release pruning and cannot be

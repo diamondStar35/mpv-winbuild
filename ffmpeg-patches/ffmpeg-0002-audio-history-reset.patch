@@ -1,25 +1,44 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 340a7fb67f1f89a4c39433b0ca73205a4a853693 Mon Sep 17 00:00:00 2001
 From: diamondStar35 <ramymaherali55@gmail.com>
-Date: Sat, 31 Oct 2026 12:00:00 +0200
-Subject: [PATCH] avfilter: reset audio history without discarding configured filters
+Date: Fri, 1 Jan 2027 03:40:49 +0200
+Subject: [PATCH] avfilter: reset audio history without discarding configured
+ filters
 
 Separate stream-history reset from filter configuration and resource lifetime.
 Preserve runtime parameters; rebuild safely for unsupported or incompatible graphs.
 ---
+ libavfilter/Makefile              |  10 +-
+ libavfilter/af_aformat.c          |   7 ++
+ libavfilter/af_alimiter.c         |  19 +++
+ libavfilter/af_aresample.c        |  11 ++
+ libavfilter/af_biquads.c          |  17 +++
+ libavfilter/af_dynaudnorm.c       |  31 +++++
+ libavfilter/af_silenceremove.c    |  20 +++
+ libavfilter/af_sofalizer.c        |  18 +++
+ libavfilter/af_stereotools.c      |   9 ++
+ libavfilter/avfilter.h            |   9 ++
+ libavfilter/avfiltergraph.c       |  62 ++++++++++
+ libavfilter/buffersink.c          |   8 ++
+ libavfilter/buffersrc.c           |   9 ++
+ libavfilter/filters.h             |   6 +
+ libavfilter/tests/history_reset.c | 195 ++++++++++++++++++++++++++++++
+ 15 files changed, 430 insertions(+), 1 deletion(-)
+ create mode 100644 libavfilter/tests/history_reset.c
+
 diff --git a/libavfilter/Makefile b/libavfilter/Makefile
-index e00652e..71c6fa9 100644
+index 251723147311a480f6d0a7b2f11bc7a4a2e51bca..3a98a47f21f3c3dddabbd2e4928b0113f84921f5 100644
 --- a/libavfilter/Makefile
 +++ b/libavfilter/Makefile
-@@ -687,7 +687,7 @@ SKIPHEADERS-$(CONFIG_VULKAN)                 += vulkan_filter.h
+@@ -692,7 +692,7 @@ SKIPHEADERS-$(CONFIG_VULKAN)                 += vulkan_filter.h
  SKIPHEADERS-$(CONFIG_SCALE_CUDA_FILTER)      += vf_scale_cuda.h
  
  TOOLS     = graph2dot
 -TESTPROGS = drawutils filtfmts formats integral
 +TESTPROGS = drawutils filtfmts formats integral history_reset
  
+ TESTPROGS-$(CONFIG_AMIX_FILTER)   += amix
  TESTPROGS-$(CONFIG_DRAWVG_FILTER) += drawvg
- 
-@@ -702,3 +702,11 @@ OPENCL = $(subst $(SRC_PATH)/,,$(wildcard $(SRC_PATH)/libavfilter/opencl/*.cl))
+@@ -709,3 +709,11 @@ OPENCL = $(subst $(SRC_PATH)/,,$(wildcard $(SRC_PATH)/libavfilter/opencl/*.cl))
  libavfilter/opencl/%.c: TAG = OPENCL
  libavfilter/opencl/%.c: $(SRC_PATH)/libavfilter/opencl/%.cl
  	$(M)$(SRC_PATH)/tools/source2c $< $@
@@ -32,7 +51,7 @@ index e00652e..71c6fa9 100644
 +	$(Q)mkdir -p "$(DESTDIR)$(prefix)/native-tests"
 +	$(Q)cp $< "$(DESTDIR)$(prefix)/native-tests/"
 diff --git a/libavfilter/af_aformat.c b/libavfilter/af_aformat.c
-index ce54e04..18dfa45 100644
+index ce54e045ef1f7104f5cf5c9952a18dd28ed31d21..18dfa45fca3985b0f21350e07e94063487224ab5 100644
 --- a/libavfilter/af_aformat.c
 +++ b/libavfilter/af_aformat.c
 @@ -132,7 +132,14 @@ static int query_formats(const AVFilterContext *ctx,
@@ -51,7 +70,7 @@ index ce54e04..18dfa45 100644
      .p.description = NULL_IF_CONFIG_SMALL("Convert the input audio to one of the specified formats."),
      .p.priv_class  = &aformat_class,
 diff --git a/libavfilter/af_alimiter.c b/libavfilter/af_alimiter.c
-index 786f210..8af2651 100644
+index 786f210bff2728d0fd8e0da3468a4da33745599f..8af2651f111490931e914ecb522be1e47045d68a 100644
 --- a/libavfilter/af_alimiter.c
 +++ b/libavfilter/af_alimiter.c
 @@ -403,6 +403,24 @@ static av_cold void uninit(AVFilterContext *ctx)
@@ -88,7 +107,7 @@ index 786f210..8af2651 100644
      .p.description  = NULL_IF_CONFIG_SMALL("Audio lookahead limiter."),
      .p.priv_class   = &alimiter_class,
 diff --git a/libavfilter/af_aresample.c b/libavfilter/af_aresample.c
-index 8e7f5bf..2914138 100644
+index 8e7f5bfc56b1a1900d685bfd3d3a1337c99fdfc4..291413811050df432f071beabbf732110de07739 100644
 --- a/libavfilter/af_aresample.c
 +++ b/libavfilter/af_aresample.c
 @@ -425,6 +425,16 @@ static const AVClass aresample_class = {
@@ -117,10 +136,10 @@ index 8e7f5bf..2914138 100644
      .p.description = NULL_IF_CONFIG_SMALL("Resample audio data."),
      .p.priv_class  = &aresample_class,
 diff --git a/libavfilter/af_biquads.c b/libavfilter/af_biquads.c
-index 19a6c63..ec2a51d 100644
+index d95a708efb6b081530266e3418ad769c317e311a..6e566c4846cbb8da91485ea84d4270fba6c660b1 100644
 --- a/libavfilter/af_biquads.c
 +++ b/libavfilter/af_biquads.c
-@@ -1447,6 +1447,22 @@ static const AVFilterPad outputs[] = {
+@@ -1460,6 +1460,22 @@ static const AVFilterPad outputs[] = {
  #define FLAGS AV_OPT_FLAG_AUDIO_PARAM|AV_OPT_FLAG_FILTERING_PARAM|AV_OPT_FLAG_RUNTIME_PARAM
  #define AF AV_OPT_FLAG_AUDIO_PARAM|AV_OPT_FLAG_FILTERING_PARAM
  
@@ -143,7 +162,7 @@ index 19a6c63..ec2a51d 100644
  #define DEFINE_BIQUAD_FILTER_2(name_, description_, priv_class_)        \
  static av_cold int name_##_init(AVFilterContext *ctx)                   \
  {                                                                       \
-@@ -1465,6 +1481,7 @@ const FFFilter ff_af_##name_ = {                         \
+@@ -1478,6 +1494,7 @@ const FFFilter ff_af_##name_ = {                         \
      .priv_size     = sizeof(BiquadsContext),             \
      .init          = name_##_init,                       \
      .activate      = activate,                           \
@@ -152,10 +171,10 @@ index 19a6c63..ec2a51d 100644
      FILTER_INPUTS(ff_audio_default_filterpad),           \
      FILTER_OUTPUTS(outputs),                             \
 diff --git a/libavfilter/af_dynaudnorm.c b/libavfilter/af_dynaudnorm.c
-index 98a3bb9..6e0da97 100644
+index 60cebe0c9039ecb977db7996fff1fa681f5ce7fc..9b94342df08d295bb5ac1d1a9c783a353c3a41f0 100644
 --- a/libavfilter/af_dynaudnorm.c
 +++ b/libavfilter/af_dynaudnorm.c
-@@ -1026,6 +1026,36 @@ static int process_command(AVFilterContext *ctx, const char *cmd, const char *ar
+@@ -1038,6 +1038,36 @@ static int process_command(AVFilterContext *ctx, const char *cmd, const char *ar
      return 0;
  }
  
@@ -192,7 +211,7 @@ index 98a3bb9..6e0da97 100644
  static const AVFilterPad avfilter_af_dynaudnorm_inputs[] = {
      {
          .name           = "default",
-@@ -1035,6 +1065,7 @@ static const AVFilterPad avfilter_af_dynaudnorm_inputs[] = {
+@@ -1047,6 +1077,7 @@ static const AVFilterPad avfilter_af_dynaudnorm_inputs[] = {
  };
  
  const FFFilter ff_af_dynaudnorm = {
@@ -201,7 +220,7 @@ index 98a3bb9..6e0da97 100644
      .p.description = NULL_IF_CONFIG_SMALL("Dynamic Audio Normalizer."),
      .p.priv_class  = &dynaudnorm_class,
 diff --git a/libavfilter/af_silenceremove.c b/libavfilter/af_silenceremove.c
-index fe12fd5..968b255 100644
+index fe12fd598f283201654abe21fafe078b07f8bd64..968b255dbbfd3c7ed4ac7dda4f4a16c61a53640f 100644
 --- a/libavfilter/af_silenceremove.c
 +++ b/libavfilter/af_silenceremove.c
 @@ -462,6 +462,25 @@ static av_cold void uninit(AVFilterContext *ctx)
@@ -239,7 +258,7 @@ index fe12fd5..968b255 100644
      .p.description = NULL_IF_CONFIG_SMALL("Remove silence."),
      .p.priv_class  = &silenceremove_class,
 diff --git a/libavfilter/af_sofalizer.c b/libavfilter/af_sofalizer.c
-index 62d5e90..a0287c6 100644
+index 62d5e90c99aa413cac0dee70970b6e9cc3f9f4cc..a0287c6abf802a5d45e316b0ea362376ca7e7c72 100644
 --- a/libavfilter/af_sofalizer.c
 +++ b/libavfilter/af_sofalizer.c
 @@ -940,6 +940,23 @@ static const AVOption sofalizer_options[] = {
@@ -275,7 +294,7 @@ index 62d5e90..a0287c6 100644
      .p.description = NULL_IF_CONFIG_SMALL("SOFAlizer (Spatially Oriented Format for Acoustics)."),
      .p.priv_class  = &sofalizer_class,
 diff --git a/libavfilter/af_stereotools.c b/libavfilter/af_stereotools.c
-index b18f6e6..8dbc233 100644
+index b18f6e6be29ae799bc74934b49e3274720827b57..8dbc233bcd16dd2a8f70e8e2ee138062cfa9eeeb 100644
 --- a/libavfilter/af_stereotools.c
 +++ b/libavfilter/af_stereotools.c
 @@ -370,6 +370,14 @@ static av_cold void uninit(AVFilterContext *ctx)
@@ -302,10 +321,10 @@ index b18f6e6..8dbc233 100644
      .p.description  = NULL_IF_CONFIG_SMALL("Apply various stereo tools."),
      .p.priv_class   = &stereotools_class,
 diff --git a/libavfilter/avfilter.h b/libavfilter/avfilter.h
-index a6b875c..7146589 100644
+index 36857d6cceb78af3c399230ec2e5301230848a95..a790fbc854d5ca97d94ba4941fe3d78df9f13f7f 100644
 --- a/libavfilter/avfilter.h
 +++ b/libavfilter/avfilter.h
-@@ -1198,6 +1198,15 @@ char *avfilter_graph_dump(AVFilterGraph *graph, const char *options);
+@@ -1221,6 +1221,15 @@ char *avfilter_graph_dump(AVFilterGraph *graph, const char *options);
   */
  int avfilter_graph_request_oldest(AVFilterGraph *graph);
  
@@ -322,10 +341,10 @@ index a6b875c..7146589 100644
   * @}
   */
 diff --git a/libavfilter/avfiltergraph.c b/libavfilter/avfiltergraph.c
-index 7d089ad..af6b601 100644
+index 8e114d20df9d08cc2e38001fb8d6974bfc4d8b3c..de9535a268890d1e791dc1ed5487c546a20641fa 100644
 --- a/libavfilter/avfiltergraph.c
 +++ b/libavfilter/avfiltergraph.c
-@@ -1655,3 +1655,65 @@ int ff_filter_graph_run_once(AVFilterGraph *graph)
+@@ -1701,3 +1701,65 @@ int ff_filter_graph_run_once(AVFilterGraph *graph)
          return AVERROR(EAGAIN);
      return ff_filter_activate(&ctxi->p);
  }
@@ -392,7 +411,7 @@ index 7d089ad..af6b601 100644
 +    return 0;
 +}
 diff --git a/libavfilter/buffersink.c b/libavfilter/buffersink.c
-index 97c8ea5..30f4998 100644
+index 97c8ea5654d153082886031c06d66d277f5a843a..30f4998fc409ebdcb84a1467479e3df95eaafcdc 100644
 --- a/libavfilter/buffersink.c
 +++ b/libavfilter/buffersink.c
 @@ -413,7 +413,15 @@ static const AVFilterPad inputs_audio[] = {
@@ -412,10 +431,10 @@ index 97c8ea5..30f4998 100644
      .p.description = NULL_IF_CONFIG_SMALL("Buffer audio frames, and make them available to the end of the filter graph."),
      .p.priv_class  = &abuffersink_class,
 diff --git a/libavfilter/buffersrc.c b/libavfilter/buffersrc.c
-index 8e6097d..316b0d4 100644
+index db2623d49ee8bb799c341aaec773601fb67f3fef..d3e7bd7ba48da5108778234e11ba72e636afcc2e 100644
 --- a/libavfilter/buffersrc.c
 +++ b/libavfilter/buffersrc.c
-@@ -680,7 +680,16 @@ static const AVFilterPad avfilter_asrc_abuffer_outputs[] = {
+@@ -718,7 +718,16 @@ static const AVFilterPad avfilter_asrc_abuffer_outputs[] = {
      },
  };
  
@@ -433,7 +452,7 @@ index 8e6097d..316b0d4 100644
      .p.description = NULL_IF_CONFIG_SMALL("Buffer audio frames, and make them accessible to the filterchain."),
      .p.priv_class  = &abuffer_class,
 diff --git a/libavfilter/filters.h b/libavfilter/filters.h
-index 2df05a7..dc205b2 100644
+index 8969de71cefcdfdbc31af42095eabc19777dca75..c608d345705218ce1016e2195b38f6f62b1ab3ac 100644
 --- a/libavfilter/filters.h
 +++ b/libavfilter/filters.h
 @@ -474,6 +474,12 @@ typedef struct FFFilter {
@@ -451,7 +470,7 @@ index 2df05a7..dc205b2 100644
  static inline const FFFilter *fffilter(const AVFilter *f)
 diff --git a/libavfilter/tests/history_reset.c b/libavfilter/tests/history_reset.c
 new file mode 100644
-index 0000000..15d237f
+index 0000000000000000000000000000000000000000..15d237f5212d34fedd8beb7e9a7e4d43e5657df6
 --- /dev/null
 +++ b/libavfilter/tests/history_reset.c
 @@ -0,0 +1,195 @@
@@ -651,4 +670,5 @@ index 0000000..15d237f
 +    return 0;
 +}
 -- 
-2.54.0.windows.1
+2.56.1.windows.2
+

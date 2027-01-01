@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: diamondStar35 <ramymaherali55@gmail.com>
+Date: Fri, 1 Jan 2027 04:00:00 +0200
+Subject: [PATCH] cmake: compare source stamps against the selected reset ref
+
+Pinned source checkouts have a detached HEAD and no upstream branch. Use the
+explicit reset revision when deciding whether to replay source patches.
+---
+ cmake/custom_steps.cmake | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/cmake/custom_steps.cmake b/cmake/custom_steps.cmake
+--- a/cmake/custom_steps.cmake
++++ b/cmake/custom_steps.cmake
+@@ -85,10 +85,15 @@ function(force_rebuild_git _name)
+         set(reset "@{u}") # eg: origin/master
+     endif()
+ 
++    if(NOT "${git_reset}" STREQUAL "")
++        set(stamp_ref "${git_reset}")
++    else()
++        set(stamp_ref "@{u}")
++    endif()
+ file(WRITE ${stamp_dir}/reset_head.sh
+ "#!/bin/bash
+ set -e
+-if [[ ! -f \"${stamp_dir}/${_name}-patch\"  || \"${stamp_dir}/${_name}-download\" -nt \"${stamp_dir}/${_name}-patch\" || ! -f \"${stamp_dir}/HEAD\" || \"$(cat ${stamp_dir}/HEAD)\" != \"$(git -C ${source_dir} rev-parse @{u})\" ]]; then
++if [[ ! -f \"${stamp_dir}/${_name}-patch\"  || \"${stamp_dir}/${_name}-download\" -nt \"${stamp_dir}/${_name}-patch\" || ! -f \"${stamp_dir}/HEAD\" || \"$(cat ${stamp_dir}/HEAD)\" != \"$(git -C ${source_dir} rev-parse ${stamp_ref})\" ]]; then
+     git -C ${source_dir} reset --hard ${reset} -q
+     if [[ -z \"${git_reset}\" ]]; then
+         find \"${stamp_dir}\" -type f  ! -iname '*.cmake' -size 0c -delete
