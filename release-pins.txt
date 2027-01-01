@@ -1,2 +1,3 @@
 # Keep releases used by application component manifests, one tag per line.
 2027-01-01-26d96d4092-2c62e4fb9a
+2027-01-01-26d96d4092-315e5bbe6a
