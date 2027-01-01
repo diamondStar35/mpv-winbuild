@@ -72,23 +72,32 @@ build() {
     if [ "$compiler" == "clang" ]; then
         clang_option=(-DCMAKE_INSTALL_PREFIX=$clang_root -DMINGW_INSTALL_PREFIX=$buildroot/build$bit/install/$arch-w64-mingw32 -DCLANG_PACKAGES_LTO=ON)
     fi
-    cmake -Wno-dev --fresh -DTARGET_ARCH=$arch-w64-mingw32 $gcc_arch -DCOMPILER_TOOLCHAIN=$compiler "${clang_option[@]}" $extra_option -DENABLE_CCACHE=ON -DSINGLE_SOURCE_LOCATION=$srcdir -DRUSTUP_LOCATION=$buildroot/install_rustup -G Ninja -H$gitdir -B$buildroot/build$bit
-
-    # Reuse the validated release's dependency installation for this candidate.
+    test "$bit" = "64-v2"
+    test "$compiler" = "clang"
     test -x "$clang_root/bin/clang"
-    test -f "$buildroot/build$bit/install/$arch-w64-mingw32/lib/libavfilter.dll.a"
-    ninja -C $buildroot/build$bit mpv-fullclean
-    
-    ninja -C $buildroot/build$bit mpv
+    local prefix="$buildroot/build$bit/install/$arch-w64-mingw32"
+    test -f "$prefix/lib/libavfilter.dll.a"
 
-    if [ -n "$(find $buildroot/build$bit -maxdepth 1 -type d -name "mpv*$arch*" -print -quit)" ] ; then
-        echo "Successfully compiled $bit-bit. Continue"
-    else
-        echo "Failed compiled $bit-bit. Stop"
-        exit 1
-    fi
-    
-    # Keep the restored Rust cache unchanged.
+    # Reuse the exact installed dependencies and configure command from the
+    # validated release. Do not re-enter their ExternalProject patch steps.
+    git -C "$srcdir/mpv" am --abort 2>/dev/null || true
+    git -C "$srcdir/mpv" reset --hard 26d96d4092fd89037b14eb8cf6d873bda23e0a05
+    "$buildroot/build$bit/exec" git -C "$srcdir/mpv" am --3way "$gitdir"/packages/mpv-*.patch
+    local stamp="$buildroot/build$bit/packages/mpv-prefix/src/mpv-stamp"
+    cmake -P "$stamp/mpv-configure-.cmake"
+    cmake -P "$stamp/mpv-build-.cmake"
+    local library
+    library=$(find "$buildroot/build$bit/packages/mpv-prefix" -name libmpv-2.dll -print -quit)
+    test -n "$library"
+    "$buildroot/build$bit/exec" "$arch-w64-mingw32-strip" --strip-debug "$library"
+    local revision
+    revision=$(git -C "$srcdir/mpv" rev-parse --short=10 HEAD)
+    local package_dir="$buildroot/build$bit/mpv-dev-gpl-shared-$arch-v2-$(date +%Y%m%d)-git-$revision"
+    mkdir -p "$package_dir/include/mpv"
+    cp "$library" "$(dirname "$library")/libmpv.dll.a" "$prefix/bin/ffmpeg.exe" "$package_dir/"
+    cp "$prefix/bin/"av*.dll "$prefix/bin/"sw*.dll "$package_dir/"
+    cp "$srcdir/mpv/include/mpv/"*.h "$package_dir/include/mpv/"
+
 }
 
 zip() {
